@@ -12,7 +12,8 @@ use rand::thread_rng;
 
 //
 //
-// reste a implementer : Vission Board, pot odds, Ranges
+// reste a implementer : verifier vision boadds, finir bdd et verifier quity
+//, Vision POt !, pot odds, Ranges , 
 //
 //
 
