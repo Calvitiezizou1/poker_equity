@@ -53,6 +53,6 @@ fn main() {
         // Sauvegarde
         let path = format!("{}/{}.png", folder, name);
         crop.save(&path).unwrap();
-        println!("📸 Carte Board sauvegardée : {}", path);
+        println!("sauvegardée : {}", path);
     }
 }

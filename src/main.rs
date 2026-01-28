@@ -138,6 +138,7 @@ fn identify_card(
     let mut best_match = None;
     let mut lowest_diff = u64::MAX;
 
+    
     // Seuil ajusté pour des images 20x20 couleur
     // Comme il y a moins de pixels, le score total sera plus bas
     let threshold = 15_000; 
@@ -307,7 +308,7 @@ fn scan_board(
     for i in 0..5 {
         // Calcul de la position X de la carte 'i'
         // On ajoute un petit décalage (+5px) pour ne pas être collé au bord gauche
-        let card_x = bx + (i as i32 * slot_width as i32); 
+        let card_x = bx + (i as i32 * slot_width as i32) + 3; 
         
         // On définit le rectangle à scanner pour CETTE carte précise
         // On réduit un peu la largeur (-10px) pour ne pas déborder sur la carte suivante
