@@ -5,16 +5,6 @@ use std::{thread, time::Duration};
 
 fn main() {
     let device_state = DeviceState::new();
-    println!("=================================================");
-    println!("   ASSISTANT DE CALIBRAGE POKER (macOS)          ");
-    println!("=================================================");
-    println!("INSTRUCTIONS :");
-    println!("1. Ouvrez votre table de poker (ou une capture d'écran).");
-    println!("2. Pour chaque zone demandée :");
-    println!("   - Placez la souris sur le coin HAUT-GAUCHE -> Appuyez sur ESPACE.");
-    println!("   - Placez la souris sur le coin BAS-DROIT   -> Appuyez sur ESPACE.");
-    println!("   - Le script calculera la largeur/hauteur automatiquement.");
-    println!("-------------------------------------------------");
     println!("Appuyez sur ESPACE pour commencer...");
     wait_for_space(&device_state);
 
@@ -22,21 +12,24 @@ fn main() {
     let c1 = calibrate_zone("MA CARTE GAUCHE", &device_state);
     
     // 2. Calibrage Carte Droite
-    let c2 = calibrate_zone("MA CARTE DROITE", &device_state);
+    //let c2 = calibrate_zone("MA CARTE DROITE", &device_state);
     
     // 3. Calibrage Zone Pot (Montant)
-    let pot = calibrate_zone("MONTANT DU POT", &device_state);
-    let board = calibrate_zone("BOARD (Toute la zone des 5 cartes)", &device_state);
+    //let pot = calibrate_zone("MONTANT DU POT", &device_state);
+    //let board = calibrate_zone("BOARD (Toute la zone des 5 cartes)", &device_state);
 
     println!("\n\n=================================================");
     println!("   RÉSULTATS À COPIER DANS VOTRE CONFIG RUST     ");
     println!("=================================================");
     println!("// (x, y, width, height)");
+    
     println!("const MY_CARD_1_RECT: (i32, i32, u32, u32) = {:?};", c1);
+    /* 
     println!("const MY_CARD_2_RECT: (i32, i32, u32, u32) = {:?};", c2);
     println!("const POT_RECT:       (i32, i32, u32, u32) = {:?};", pot);
     println!("const BOARD_RECT:     (i32, i32, u32, u32) = {:?};", board);
     println!("=================================================");
+    */
 }
 
 fn calibrate_zone(name: &str, device: &DeviceState) -> (i32, i32, u32, u32) {

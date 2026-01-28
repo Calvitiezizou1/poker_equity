@@ -7,8 +7,9 @@ edition = "2024"
 rs_poker = { version = "4.1.0", default-features = false, features = [] }
 rand = "0.8"
 itertools = "0.12"
-rusty-tesseract = "1.1" # Pour lire le texte
-image = "0.24"          # Pour manipuler l'image (rogner, noir & blanc)
-regex = "1"             # Pour nettoyer le texte (enlever le '$')
-device_query = "2.1.0" # Pour lire la souris
+image = "0.24"          
+regex = "1"
+device_query = "2.1.0" #lire la souris
 screenshots = "0.8.10"
+rusty-tesseract = "1.1"
+

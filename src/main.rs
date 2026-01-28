@@ -1,12 +1,16 @@
 use rs_poker::core::{Deck, Card, Suit, Value, Hand, Rankable};
 use screenshots::Screen;
 use image::{GenericImageView, DynamicImage};
-use std::fs;
+use std::{fs, ptr::eq};
 use std::collections::HashMap;
 use std::time::Instant;
 use itertools::Itertools;
 use rand::seq::SliceRandom;
 use rand::thread_rng;
+use regex::Regex;
+use rusty_tesseract::{Args, Image};
+
+
 
 
 
@@ -29,11 +33,15 @@ fn main() {
     println!("{} cartes apprises.", reference_images.len());
     let board_refs = load_reference_images("assets/board");
 
+
+
     let screens = Screen::all().unwrap();
     let screen = screens[0];
     let scale = screen.display_info.scale_factor;
 
     println!("Recherche de carte ...");
+
+     
 
     loop {
         // capture d'ecran
@@ -41,6 +49,10 @@ fn main() {
 
         let captured = screen.capture().unwrap();
         let screen_img = DynamicImage::ImageRgba8(captured);
+
+
+        let pot_amount : f64 = extract_money(&screen_img,config::POT_RECT, scale);
+        let call_amount: f64 = extract_money(&screen_img, config::CALL_RECT, scale);
 
 
  
@@ -59,7 +71,9 @@ fn main() {
                     
                     
                     let equity = calculate_equity(&hero_hand, &board_cards, 10_000); 
-                    print_status(&hero_hand, &board_cards, equity);
+                    let total_pot_after_call = pot_amount + call_amount;
+                    let ev = (total_pot_after_call *equity) - call_amount;
+                    print_status(&hero_hand, &board_cards, equity,ev);
                 }
             },
             _ => {
@@ -74,7 +88,7 @@ fn main() {
         }
     }
 }
-fn print_status(hand: &Vec<Card>, board: &Vec<Card>, equity: f64) {
+fn print_status(hand: &Vec<Card>, board: &Vec<Card>, equity: f64 , ev :f64) {
     // On efface la ligne précédente ou on fait un affichage clair
     println!("--------------------------------");
     print!("MAIN  : [{} {}]", hand[0], hand[1]);
@@ -88,7 +102,8 @@ fn print_status(hand: &Vec<Card>, board: &Vec<Card>, equity: f64) {
     }
     
     println!("\n ÉQUITÉ : {:.2}%", equity * 100.0);
-    println!("--------------------------------");
+    println!("\n EV : {:.2}$",ev);
+    
 }
 
 
@@ -276,7 +291,7 @@ fn calculate_equity(hero_hand: &Vec<Card>, board: &Vec<Card>, iterations: u32) -
         sim_board.extend_from_slice(board);
         sim_board.extend(deck.drain(0..cards_to_deal));
 
-        let hero_score = get_best_rank(hero_hand, &sim_board);
+        let hero_score: rs_poker::core::Rank = get_best_rank(hero_hand, &sim_board);
         let villain_score = get_best_rank(&villain_hand, &sim_board);
 
         if hero_score > villain_score { wins += 1.0; } 
@@ -326,4 +341,71 @@ fn scan_board(
     
     // On renvoie la liste des cartes trouvées (ex: 3 cartes pour le Flop)
     detected_cards
+}
+
+
+
+// fonction OCR pour savoir le montant d'un call ou le montant du POT
+
+
+fn extract_money(full_img: &DynamicImage, rect: (i32, i32, u32, u32), scale: f32) -> f64 {
+    let (rx, ry, rw, rh) = rect;
+    let x = (rx as f32 * scale) as u32;
+    let y = (ry as f32 * scale) as u32;
+    let w = (rw as f32 * scale) as u32;
+    let h = (rh as f32 * scale) as u32;
+
+    if x + w > full_img.width() || y + h > full_img.height() { return 0.0; }
+
+    // 1. DÉCOUPAGE
+    let crop = full_img.crop_imm(x, y, w, h);
+
+    // 2. PRÉ-TRAITEMENT MANUEL (Correction ici)
+    let gray = crop.to_luma8();
+    
+    // On crée une copie qu'on va modifier
+    let mut binary = gray.clone();
+    let threshold_val = 150; // Seuil de luminosité (0-255)
+
+    // On parcourt chaque pixel pour le forcer en Noir ou Blanc pur
+    for pixel in binary.pixels_mut() {
+            if pixel.0[0] < threshold_val {
+                pixel.0[0] = 255; // Les parties sombres deviennent BLANCHES (le papier)
+            } else {
+                pixel.0[0] = 0;   // Les parties claires deviennent NOIRES (l'encre)
+            }
+        }
+
+    // Sauvegarde temporaire pour vérification (à supprimer plus tard)
+    let temp_path = format!("temp_ocr_{}_{}.png", x, y);
+    binary.save(&temp_path).unwrap();
+
+    // 3. LECTURE AVEC TESSERACT
+    let img_obj = Image::from_path(&temp_path).unwrap();
+    
+    let args = Args {
+        lang: "eng".to_string(),
+        // On autorise chiffres, points, et symboles monétaires
+        config_variables: HashMap::from([
+            ("tessedit_pageseg_mode".into(), "7".into()) 
+        ]),
+        ..Args::default()
+    };
+
+    let text_output = rusty_tesseract::image_to_string(&img_obj, &args)
+        .unwrap_or_else(|_| "".to_string());
+
+    // 4. NETTOYAGE (REGEX)
+    // On cherche un motif de prix (ex: 10.50 ou 10,50)
+    // On remplace les virgules par des points pour le parsing
+    let clean_text = text_output.replace(",", ".");
+    let re = Regex::new(r"(\d+(\.\d+)?)").unwrap();
+    
+    if let Some(caps) = re.captures(&clean_text) {
+        if let Some(val) = caps.get(1) {
+            return val.as_str().parse::<f64>().unwrap_or(0.0);
+        }
+    }
+
+    0.0
 }
