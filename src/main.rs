@@ -50,38 +50,11 @@ fn main() {
     println!("Recherche de carte ...");
 
     // On crée une variable partagée "Thread-Safe". Par défaut : 1 adversaire.
-    let nb_opponents = Arc::new(AtomicUsize::new(1));
-    let nb_opponents_clone = nb_opponents.clone();
 
     println!("⌨️  COMMANDE ACTIVÉE : Tapez un chiffre (ex: '3') pour le nombre de joueurs.");
     println!("⌨️  Tapez '-' quand un joueur se couche.");
 
-    // On lance le thread d'écoute en arrière-plan
-    thread::spawn(move || {
-        let stdin = io::stdin();
-        // On lit chaque ligne que tu tapes dans le terminal
-        for line in stdin.lock().lines() {
-            if let Ok(input) = line {
-                let trimmed = input.trim();
-                
-                if trimmed == "-" {
-                    // Si tu tapes "-", on enlève 1 joueur (minimum 1)
-
-                    let current = nb_opponents_clone.load(Ordering::Relaxed);
-                    if current > 1 {
-                        nb_opponents_clone.store(current - 1, Ordering::Relaxed);
-                        println!(" Un joueur Fold. Restants : {}", current - 1);
-                    }
-                } else if let Ok(val) = trimmed.parse::<usize>() {
-                    // Si tu tapes un chiffre (ex: "5"), on met à jour direct
-                    if val > 0 && val < 10 {
-                        nb_opponents_clone.store(val, Ordering::Relaxed);
-                        println!(" Adversaires mis à jour : {}", val);
-                    }
-                }
-            }
-        }
-    });
+    
     // ---------------------------------
      
 
@@ -93,8 +66,8 @@ fn main() {
         let screen_img = DynamicImage::ImageRgba8(captured);
 
 
-        let pot_amount : f64 = extract_money(&screen_img,config::POT_RECT, scale);
-        let call_amount: f64 = extract_money(&screen_img, config::CALL_RECT, scale);
+        let pot_amount : f64 = extract_money(&screen_img,config::POT_RECT, scale ,"POT" );
+        let call_amount: f64 = extract_money(&screen_img, config::CALL_RECT, scale,"CALL");
         let ratio = if pot_amount > 0.0 {
                         call_amount / pot_amount
                     } else {
@@ -117,6 +90,18 @@ fn main() {
                         println!("Peu d'action. (Range: Large)");
                         RangeType::AnyTwo
                     };
+        
+        
+        // --- NOUVELLE MÉTHODE : LECTURE DU FICHIER ---
+        // On essaye de lire le fichier. Si ça échoue (fichier occupé), on garde 1 par défaut.
+        let current_opponents = fs::read_to_string("players.txt")
+            .unwrap_or("1".to_string()) // Si erreur lecture -> renvoie "1"
+            .trim()                     // Enlève les espaces/sauts de ligne
+            .parse::<usize>()           // Convertit en nombre
+            .unwrap_or(1);              // Si c'est pas un nombre -> 1
+        
+        // Petit check de sécurité (min 1, max 9)
+        let safe_opponents = if current_opponents == 0 { 1 } else { current_opponents };
                    
  
         let c1_name = identify_card(&screen_img, config::MY_CARD_1_RECT, scale, &reference_images);
@@ -132,10 +117,11 @@ fn main() {
                 if let (Some(card1), Some(card2)) = (parse_card(&n1), parse_card(&n2)) {
                     let hero_hand = vec![card1, card2];
                     
-                    let current_opponents = nb_opponents.load(Ordering::Relaxed);
-                    let equity = calculate_equity(&hero_hand, &board_cards, 10_000, profile,current_opponents);                    let total_pot_after_call = pot_amount + call_amount;
+                    
+                    let equity = calculate_equity(&hero_hand, &board_cards, 10_000, profile,safe_opponents);                    let total_pot_after_call = pot_amount + call_amount;
                     let ev = (total_pot_after_call *equity) - call_amount;
-                    print_status(&hero_hand, &board_cards, equity,ev);
+                    print_status(&hero_hand, &board_cards, equity,ev , call_amount ,pot_amount,profile);
+                    println!("\n -->> NB D'opponent :{}",safe_opponents);
                 }
             },
             _ => {
@@ -150,7 +136,7 @@ fn main() {
         }
     }
 }
-fn print_status(hand: &Vec<Card>, board: &Vec<Card>, equity: f64 , ev :f64) {
+fn print_status(hand: &Vec<Card>, board: &Vec<Card>, equity: f64 , ev :f64 , call_amount :f64 , pot_amount : f64 , profile : RangeType) {
     // On efface la ligne précédente ou on fait un affichage clair
     println!("--------------------------------");
     print!("MAIN  : [{} {}]", hand[0], hand[1]);
@@ -164,7 +150,12 @@ fn print_status(hand: &Vec<Card>, board: &Vec<Card>, equity: f64 , ev :f64) {
     }
     
     println!("\n ÉQUITÉ : {:.2}%", equity * 100.0);
+    
     println!("\n EV : {:.2}$",ev);
+    println!("\n Montant du Pot{}", pot_amount );
+    println!("\n Montant du Call : {}", call_amount);
+    println!("\n profile : {:?}" , profile);
+    
     println!("--------------------------------");
     
 }
@@ -470,7 +461,8 @@ fn scan_board(
 // fonction OCR pour savoir le montant d'un call ou le montant du POT
 
 
-fn extract_money(full_img: &DynamicImage, rect: (i32, i32, u32, u32), scale: f32) -> f64 {
+// Modifie la signature pour ajouter 'debug_label'
+fn extract_money(full_img: &DynamicImage, rect: (i32, i32, u32, u32), scale: f32, debug_label: &str) -> f64 {
     let (rx, ry, rw, rh) = rect;
     let x = (rx as f32 * scale) as u32;
     let y = (ry as f32 * scale) as u32;
@@ -480,35 +472,64 @@ fn extract_money(full_img: &DynamicImage, rect: (i32, i32, u32, u32), scale: f32
     if x + w > full_img.width() || y + h > full_img.height() { return 0.0; }
 
     // 1. DÉCOUPAGE
-    let crop = full_img.crop_imm(x, y, w, h);
+    let base_crop = full_img.crop_imm(x, y, w, h);
 
-    // 2. PRÉ-TRAITEMENT MANUEL (Correction ici)
-    let gray = crop.to_luma8();
-    
-    // On crée une copie qu'on va modifier
-    let mut binary = gray.clone();
-    let threshold_val = 150; // Seuil de luminosité (0-255)
+    // 2. GUILLOTINE CONDITIONNELLE
+    // On ne coupe que si c'est le bouton CALL (qui a du texte au-dessus)
+    let image_to_zoom = if debug_label == "CALL" {
+        let cut_y = (base_crop.height() as f32 * 0.45) as u32;
+        let cut_h = base_crop.height() - cut_y;
+        if cut_h < 5 { return 0.0; } // Sécurité
+        base_crop.crop_imm(0, cut_y, base_crop.width(), cut_h)
+    } else {
+        // Pour le POT, on garde tout !
+        base_crop
+    };
 
-    // On parcourt chaque pixel pour le forcer en Noir ou Blanc pur
-    for pixel in binary.pixels_mut() {
-            if pixel.0[0] < threshold_val {
-                pixel.0[0] = 255; // Les parties sombres deviennent BLANCHES (le papier)
+    // 3. ZOOM (Toujours utile !)
+    let new_w = image_to_zoom.width() * 4;
+    let new_h = image_to_zoom.height() * 4;
+    let resized = image_to_zoom.resize(new_w, new_h, image::imageops::FilterType::Nearest);
+
+    // 4. BINARISATION ADAPTATIVE
+    // Le POT est souvent "Texte Clair sur Fond Sombre".
+    // Le CALL (ton bouton) est "Texte Noir sur Fond Blanc".
+    let gray = resized.to_luma8();
+    let mut binary = image::GrayImage::new(new_w, new_h);
+
+    for (x_px, y_px, pixel) in gray.enumerate_pixels() {
+        let luma = pixel.0[0];
+        
+        if debug_label == "CALL" {
+            // Logique CALL (Ton bouton blanc/rouge) :
+            // Texte est déjà NOIR -> On garde NOIR (0)
+            if luma < 150 {
+                binary.put_pixel(x_px, y_px, image::Luma([0])); 
             } else {
-                pixel.0[0] = 0;   // Les parties claires deviennent NOIRES (l'encre)
+                binary.put_pixel(x_px, y_px, image::Luma([255]));
+            }
+        } else {
+            // Logique POT (Souvent fond noir/gris, texte blanc/jaune) :
+            // Texte est CLAIR -> On le met en NOIR (Encre) pour Tesseract
+            // Fond est SOMBRE -> On le met en BLANC (Papier)
+            if luma > 100 { // Seuil un peu plus bas pour attraper le texte gris/jaune
+                binary.put_pixel(x_px, y_px, image::Luma([0]));   // Texte devient Noir
+            } else {
+                binary.put_pixel(x_px, y_px, image::Luma([255])); // Fond devient Blanc
             }
         }
+    }
 
-    // Sauvegarde temporaire pour vérification (à supprimer plus tard)
-    let temp_path = format!("temp_ocr_{}_{}.png", x, y);
+    // Sauvegarde Debug (Vérifie bien temp_POT.png !)
+    let temp_path = format!("temp_{}.png", debug_label);
     binary.save(&temp_path).unwrap();
 
-    // 3. LECTURE AVEC TESSERACT
+    // 5. OCR
     let img_obj = Image::from_path(&temp_path).unwrap();
-    
     let args = Args {
         lang: "eng".to_string(),
-        // On autorise chiffres, points, et symboles monétaires
         config_variables: HashMap::from([
+            ("tessedit_char_whitelist".into(), "0123456789.$".into()),
             ("tessedit_pageseg_mode".into(), "7".into()) 
         ]),
         ..Args::default()
@@ -517,10 +538,14 @@ fn extract_money(full_img: &DynamicImage, rect: (i32, i32, u32, u32), scale: f32
     let text_output = rusty_tesseract::image_to_string(&img_obj, &args)
         .unwrap_or_else(|_| "".to_string());
 
-    // 4. NETTOYAGE (REGEX)
-    // On cherche un motif de prix (ex: 10.50 ou 10,50)
-    // On remplace les virgules par des points pour le parsing
-    let clean_text = text_output.replace(",", ".");
+    // 6. NETTOYAGE RENFORCÉ POUR LE POT
+    let clean_text = text_output
+        .replace("Pot", "")   // Si jamais il lit "Pot"
+        .replace(":", "")
+        .replace(",", ".")
+        .replace("$", "")
+        .replace(" ", "");
+
     let re = Regex::new(r"(\d+(\.\d+)?)").unwrap();
     
     if let Some(caps) = re.captures(&clean_text) {
