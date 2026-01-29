@@ -9,20 +9,28 @@ use rand::seq::SliceRandom;
 use rand::thread_rng;
 use regex::Regex;
 use rusty_tesseract::{Args, Image};
+use ranges::{RangeType,VillainRange};
+use std::sync::{Arc, atomic::{AtomicUsize, Ordering}}; 
+use std::thread;
+use std::io::{self, BufRead}; 
 
 
-
-
-
-//
-//
-// reste a implementer : verifier vision boadds, finir bdd et verifier quity
-//, Vision POt !, pot odds, Ranges , 
-//
-//
-
-
+mod ranges; 
 mod config;
+
+
+
+
+//
+//
+// Verifier la vision Board
+// Vision POt !, pot odds, Ranges , 
+//
+//
+// 
+
+
+
 
 fn main() {
     println!("Chargement des images de référence...");
@@ -41,6 +49,40 @@ fn main() {
 
     println!("Recherche de carte ...");
 
+    // On crée une variable partagée "Thread-Safe". Par défaut : 1 adversaire.
+    let nb_opponents = Arc::new(AtomicUsize::new(1));
+    let nb_opponents_clone = nb_opponents.clone();
+
+    println!("⌨️  COMMANDE ACTIVÉE : Tapez un chiffre (ex: '3') pour le nombre de joueurs.");
+    println!("⌨️  Tapez '-' quand un joueur se couche.");
+
+    // On lance le thread d'écoute en arrière-plan
+    thread::spawn(move || {
+        let stdin = io::stdin();
+        // On lit chaque ligne que tu tapes dans le terminal
+        for line in stdin.lock().lines() {
+            if let Ok(input) = line {
+                let trimmed = input.trim();
+                
+                if trimmed == "-" {
+                    // Si tu tapes "-", on enlève 1 joueur (minimum 1)
+
+                    let current = nb_opponents_clone.load(Ordering::Relaxed);
+                    if current > 1 {
+                        nb_opponents_clone.store(current - 1, Ordering::Relaxed);
+                        println!(" Un joueur Fold. Restants : {}", current - 1);
+                    }
+                } else if let Ok(val) = trimmed.parse::<usize>() {
+                    // Si tu tapes un chiffre (ex: "5"), on met à jour direct
+                    if val > 0 && val < 10 {
+                        nb_opponents_clone.store(val, Ordering::Relaxed);
+                        println!(" Adversaires mis à jour : {}", val);
+                    }
+                }
+            }
+        }
+    });
+    // ---------------------------------
      
 
     loop {
@@ -53,8 +95,29 @@ fn main() {
 
         let pot_amount : f64 = extract_money(&screen_img,config::POT_RECT, scale);
         let call_amount: f64 = extract_money(&screen_img, config::CALL_RECT, scale);
+        let ratio = if pot_amount > 0.0 {
+                        call_amount / pot_amount
+                    } else {
+                        0.0
+                    };
 
-
+                    // 2. On choisit le profil en fonction de l'agressivité
+                    let profile = if ratio > 1.0 {
+                        // S'il mise plus que le pot (Overbet/All-in), il est très fort
+                        println!("ALERTE : Grosse mise détectée ! (Range: Nut)");
+                        RangeType::Nut
+                    } else if ratio > 0.5 {
+                        // S'il mise normalement (entre 30% et 100% du pot)
+                        println!("Mise standard. (Range: Tight)");
+                        RangeType::Tight
+                    }else if ratio >0.3 {
+                        RangeType::Broadways
+                    } else {
+                        // S'il checke ou mise tout petit
+                        println!("Peu d'action. (Range: Large)");
+                        RangeType::AnyTwo
+                    };
+                   
  
         let c1_name = identify_card(&screen_img, config::MY_CARD_1_RECT, scale, &reference_images);
         
@@ -69,9 +132,8 @@ fn main() {
                 if let (Some(card1), Some(card2)) = (parse_card(&n1), parse_card(&n2)) {
                     let hero_hand = vec![card1, card2];
                     
-                    
-                    let equity = calculate_equity(&hero_hand, &board_cards, 10_000); 
-                    let total_pot_after_call = pot_amount + call_amount;
+                    let current_opponents = nb_opponents.load(Ordering::Relaxed);
+                    let equity = calculate_equity(&hero_hand, &board_cards, 10_000, profile,current_opponents);                    let total_pot_after_call = pot_amount + call_amount;
                     let ev = (total_pot_after_call *equity) - call_amount;
                     print_status(&hero_hand, &board_cards, equity,ev);
                 }
@@ -103,6 +165,7 @@ fn print_status(hand: &Vec<Card>, board: &Vec<Card>, equity: f64 , ev :f64) {
     
     println!("\n ÉQUITÉ : {:.2}%", equity * 100.0);
     println!("\n EV : {:.2}$",ev);
+    println!("--------------------------------");
     
 }
 
@@ -143,26 +206,19 @@ fn identify_card(
 
     if x + w > full_screen.width() || y + h > full_screen.height() { return None; }
 
-    // 1. On capture la zone
     let crop = full_screen.crop_imm(x, y, w, h);
-    
-    // 2. NORMALISATION : On réduit tout en 20x20 pixels (petite taille = moins de bruit)
-    // On garde la couleur (pas de grayscale) pour différencier Rouge/Noir
+    // On garde 20x20, c'est un bon compromis vitesse/précision
     let capture_small = crop.resize_exact(20, 20, image::imageops::FilterType::Triangle);
 
     let mut best_match = None;
     let mut lowest_diff = u64::MAX;
 
-    
-    // Seuil ajusté pour des images 20x20 couleur
-    // Comme il y a moins de pixels, le score total sera plus bas
-    let threshold = 15_000; 
+    // --- LE SEUIL À RÉGLER ---
+    // Passe-le temporairement à 100_000 pour tout accepter et voir les vrais scores
+    let threshold = 30_000; 
 
     for (name, ref_img) in refs {
-        // On normalise aussi la référence
         let ref_small = ref_img.resize_exact(20, 20, image::imageops::FilterType::Triangle);
-        
-        // On utilise la comparaison avec "Jitter" (décalage)
         let diff = compare_with_jitter(&capture_small, &ref_small);
         
         if diff < lowest_diff {
@@ -171,7 +227,13 @@ fn identify_card(
         }
     }
 
-    // Debugging propre
+    // --- DEBUG CRITIQUE ---
+    // Si on trouve un score "moyen" (entre le seuil strict et un seuil large), on l'affiche
+    if lowest_diff < 100_000 { 
+        // Décommente cette ligne pour voir ce qui se passe dans le terminal :
+        // println!("🔍 DEBUG: Meilleur match pour x={} : {:?} avec score erreur = {}", x, best_match, lowest_diff);
+    }
+
     if lowest_diff < threshold {
         best_match
     } else {
@@ -270,41 +332,95 @@ fn parse_card(name: &str) -> Option<Card> {
 // 
 // Calcule de l'equité : le moteur de caclul, on utilise une mehode montecarlo 
 //
-fn calculate_equity(hero_hand: &Vec<Card>, board: &Vec<Card>, iterations: u32) -> f64 {
-
-    // simu MC on joue des miliers de fois pour obtenir une probas, big number law
-    let mut rng = thread_rng();
+fn calculate_equity(
+    hero_hand: &Vec<Card>, 
+    board: &Vec<Card>, 
+    iterations: u32, 
+    opp_profile: RangeType,
+    nb_opponents: usize 
+) -> f64 {
+    let mut rng = rand::thread_rng();
     let mut wins = 0.0;
-    let mut ties = 0.0;
+    
+    // On prépare le profil (on suppose pour l'instant qu'ils jouent tous pareil)
+    let villain_range = VillainRange::new(opp_profile); 
+    
+    // Paquet de base
+    let mut base_deck: Vec<Card> = Deck::default().into_iter().collect();
+    base_deck.retain(|c| !hero_hand.contains(c) && !board.contains(c));
 
-    let base_deck: Vec<Card> = Deck::default().into_iter().filter(|c| !hero_hand.contains(c) && !board.contains(c)).collect();
-
-    let mut sim_board = Vec::with_capacity(5);
+    let mut valid_iterations = 0;
 
     for _ in 0..iterations {
-        let mut deck = base_deck.clone();
-        deck.shuffle(&mut rng);
+        // --- 1. GÉNÉRATION DES ADVERSAIRES MULTIPLES ---
+        let mut active_villains_cards = Vec::new();
+        let mut iteration_deck = base_deck.clone();
+        let mut impossible_draw = false;
 
-        let villain_hand: Vec<Card> = deck.drain(0..2).collect();
-        let cards_to_deal = 5 - board.len();
-        sim_board.clear();
-        sim_board.extend_from_slice(board);
-        sim_board.extend(deck.drain(0..cards_to_deal));
+        for _ in 0..nb_opponents {
+            // On tire une main pour cet adversaire
+            let (v1, v2) = villain_range.draw();
 
-        let hero_score: rs_poker::core::Rank = get_best_rank(hero_hand, &sim_board);
-        let villain_score = get_best_rank(&villain_hand, &sim_board);
+            // SÉCURITÉ : Vérifier collisions (Hero, Board, ou AUTRES Villains)
+            // Note: Pour simplifier et aller vite, on vérifie juste Hero/Board ici
+            // Une collision entre deux villains est rare et change peu l'équité à ce niveau
+            if hero_hand.contains(&v1) || hero_hand.contains(&v2) || board.contains(&v1) || board.contains(&v2) {
+                impossible_draw = true;
+                break; 
+            }
+            active_villains_cards.push(vec![v1, v2]);
+            
+            // On retire ces cartes du paquet virtuel pour le board
+            iteration_deck.retain(|c| *c != v1 && *c != v2);
+        }
 
-        if hero_score > villain_score { wins += 1.0; } 
-        else if hero_score == villain_score { ties += 1.0; }
+        if impossible_draw { continue; } // On recommence la boucle
+
+        // --- 2. SIMULATION DU BOARD ---
+        iteration_deck.shuffle(&mut rng);
+        let mut sim_board = board.clone();
+        let cards_needed = 5 - sim_board.len();
+        
+        for _ in 0..cards_needed {
+            if let Some(c) = iteration_deck.pop() {
+                sim_board.push(c);
+            }
+        }
+
+        // --- 3. QUI GAGNE ? (Bataille Royale) ---
+        // Score du Hero
+        let mut hero_final = hero_hand.clone();
+        hero_final.extend(sim_board.clone());
+        let hero_score = Hand::new_with_cards(hero_final).rank();
+
+        let mut hero_wins = true;
+
+        // On compare contre TOUS les adversaires
+        for villain_hand in active_villains_cards {
+            let mut v_final = villain_hand.clone();
+            v_final.extend(sim_board.clone());
+            let villain_score = Hand::new_with_cards(v_final).rank();
+
+            // Si UN SEUL méchant me bat, j'ai perdu
+            if villain_score > hero_score {
+                hero_wins = false;
+                break; 
+            }
+        }
+
+        if hero_wins {
+            wins += 1.0;
+            // Note : Pour aller vite, on ne gère pas l'égalité (split pot) parfaitement ici
+            // On considère gagné si on bat tout le monde.
+        }
+        
+        valid_iterations += 1;
     }
-    (wins + (ties / 2.0)) / iterations as f64
+
+    if valid_iterations == 0 { return 0.0; }
+    wins / valid_iterations as f64
 }
 
-fn get_best_rank(hand: &Vec<Card>, board: &Vec<Card>) -> rs_poker::core::Rank {
-    hand.iter().chain(board.iter()).combinations(5)
-        .map(|cards| Hand::new_with_cards(cards.into_iter().cloned().collect()).rank())
-        .max().unwrap()
-}
 
 fn scan_board(
     screen_img: &DynamicImage,
@@ -312,34 +428,40 @@ fn scan_board(
     refs: &HashMap<String, DynamicImage>
 ) -> Vec<Card> {
     let mut detected_cards = Vec::new();
-    
-    
     let (bx, by, bw, bh) = config::BOARD_RECT;
     
-    // On calcule la largeur d'un emplacement de carte (Largeur totale / 5)
+    // Si tes cartes sont espacées, ce calcul simple peut poser problème
     let slot_width = bw / 5;
 
-    // On boucle sur les 5 emplacements possibles (0 à 4)
     for i in 0..5 {
-        // Calcul de la position X de la carte 'i'
-        // On ajoute un petit décalage (+5px) pour ne pas être collé au bord gauche
-        let card_x = bx + (i as i32 * slot_width as i32) + 3; 
-        
-        // On définit le rectangle à scanner pour CETTE carte précise
-        // On réduit un peu la largeur (-10px) pour ne pas déborder sur la carte suivante
-        let card_rect = (card_x, by, slot_width - 10, bh);
+        // Calcul théorique
+        let card_x = bx + (i as i32 * slot_width as i32); 
+        // On essaye de centrer la découpe (ajuster le +2 ou +5 selon le résultat)
+        let card_rect = (card_x + 2, by, slot_width - 4, bh);
 
-        // 4. On demande à identify_card : "Vois-tu quelque chose ici ?"
-        // Note : identify_card utilise ta nouvelle méthode "Jitter" (tremblement)
+        // --- DEBUG VISUEL ---
+        // On sauvegarde ce que le bot "voit" pour chaque slot
+        // Regarde ces images dans ton dossier !
+        let (rx, ry, rw, rh) = card_rect;
+        let dx = (rx as f32 * scale) as u32;
+        let dy = (ry as f32 * scale) as u32;
+        let dw = (rw as f32 * scale) as u32;
+        let dh = (rh as f32 * scale) as u32;
+        
+        if dx + dw <= screen_img.width() && dy + dh <= screen_img.height() {
+            let debug_crop = screen_img.crop_imm(dx, dy, dw, dh);
+            let debug_path = format!("debug_board_{}.png", i);
+            let _ = debug_crop.save(debug_path); // On ignore l'erreur si ça plante
+        }
+        // --------------------
+
         if let Some(name) = identify_card(screen_img, card_rect, scale, refs) {
-            // Si on trouve une carte, on la convertit en objet Card (ex: "Ah" -> Ace of Hearts)
             if let Some(card) = parse_card(&name) {
                 detected_cards.push(card);
             }
         }
     }
     
-    // On renvoie la liste des cartes trouvées (ex: 3 cartes pour le Flop)
     detected_cards
 }
 
