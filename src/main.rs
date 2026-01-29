@@ -40,7 +40,8 @@ fn main() {
     }
     println!("{} cartes apprises.", reference_images.len());
     let board_refs = load_reference_images("assets/board");
-
+    println!("{} carte du boards apprise" , board_refs.len());
+    
 
 
     let screens = Screen::all().unwrap();
@@ -50,9 +51,6 @@ fn main() {
     println!("Recherche de carte ...");
 
     // On crée une variable partagée "Thread-Safe". Par défaut : 1 adversaire.
-
-    println!("⌨️  COMMANDE ACTIVÉE : Tapez un chiffre (ex: '3') pour le nombre de joueurs.");
-    println!("⌨️  Tapez '-' quand un joueur se couche.");
 
     
     // ---------------------------------
