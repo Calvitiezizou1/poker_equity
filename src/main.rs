@@ -1,26 +1,20 @@
 use rs_poker::core::{Deck, Card, Suit, Value, Hand, Rankable};
 use screenshots::Screen;
-use image::{GenericImageView, DynamicImage};
-use std::{fs, ptr::eq};
+use image::{DynamicImage};
+use std::fs;
 use std::collections::HashMap;
 use std::time::Instant;
-use itertools::Itertools;
+//use itertools::Itertools;
 use rand::seq::SliceRandom;
-use rand::thread_rng;
+//use rand::thread_rng;
 use regex::Regex;
 use rusty_tesseract::{Args, Image};
 use ranges::{RangeType,VillainRange};
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}}; 
-use std::thread;
-use std::io::{self, BufRead}; 
-
-
+//use std::sync::{Arc, atomic::{AtomicUsize, Ordering}}; 
+//use std::thread;
+//use std::io::{self, BufRead}; 
 mod ranges; 
 mod config;
-
-
-
-
 //
 //
 // Verifier la vision Board
@@ -28,10 +22,6 @@ mod config;
 //
 //
 // 
-
-
-
-
 fn main() {
     println!("Chargement des images de référence...");
     let reference_images = load_reference_images("assets/cards");

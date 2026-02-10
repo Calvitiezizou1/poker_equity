@@ -19,7 +19,7 @@ fn main() {
     //let board = calibrate_zone("BOARD (Toute la zone des 5 cartes)", &device_state);
 
     println!("\n\n=================================================");
-    println!("   RÉSULTATS À COPIER DANS VOTRE CONFIG RUST     ");
+    println!("        ");
     println!("=================================================");
     println!("// (x, y, width, height)");
     
